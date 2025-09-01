@@ -1,75 +1,65 @@
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
 import User from "../models/User.js";
-import nodemailer from "nodemailer";
+import crypto from "crypto";
+import sendEmail from "../utilis/sendEmail.js";
+import bcrypt from "bcryptjs";
 
+// Register
+export const registerUser = async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+
+    const existingUser = await User.findOne({ email });
+    if (existingUser) return res.status(400).json({ message: "User already exists" });
+
+    const user = await User.create({ name, email, password });
+    res.status(201).json({ message: "User registered successfully", user });
+  } catch (err) {
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+};
+
+// Forgot Password
 export const forgotPassword = async (req, res) => {
-  const { email } = req.body;
   try {
+    const { email } = req.body;
+
     const user = await User.findOne({ email });
-    if (!user) return res.status(400).json({ msg: "User not found" });
+    if (!user) return res.status(404).json({ message: "User not found" });
 
-    const token = crypto.randomBytes(32).toString("hex");
-    user.resetToken = token;
-    user.resetTokenExpiry = Date.now() + 3600000; // 1 hour
+    const resetToken = crypto.randomBytes(32).toString("hex");
+    user.resetToken = resetToken;
+    user.resetTokenExpire = Date.now() + 15 * 60 * 1000; // 15 mins
     await user.save();
 
-    const resetLink = `${process.env.FRONTEND_URL}/reset-password/${token}`;
+    const resetUrl = `${process.env.FRONTEND_URL}/reset/${resetToken}`;
+    await sendEmail(user.email, "Password Reset Request", `Click to reset: ${resetUrl}`);
 
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS
-      }
-    });
-
-    await transporter.sendMail({
-      from: process.env.EMAIL_USER,
-      to: user.email,
-      subject: "Password Reset",
-      text: `Click the link to reset your password: ${resetLink}`
-    });
-
-    res.json({ msg: "Password reset link sent to email" });
+    res.json({ message: "Password reset link sent to email" });
   } catch (err) {
-    res.status(500).json({ msg: err.message });
+    res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
-export const verifyToken = async (req, res) => {
-  const { token } = req.params;
-  try {
-    const user = await User.findOne({
-      resetToken: token,
-      resetTokenExpiry: { $gt: Date.now() }
-    });
-    if (!user) return res.status(400).json({ msg: "Invalid or expired token" });
-
-    res.json({ msg: "Valid token" });
-  } catch (err) {
-    res.status(500).json({ msg: err.message });
-  }
-};
-
+// Reset Password
 export const resetPassword = async (req, res) => {
-  const { token } = req.params;
-  const { password } = req.body;
   try {
+    const { token } = req.params;
+    const { password } = req.body;
+
     const user = await User.findOne({
       resetToken: token,
-      resetTokenExpiry: { $gt: Date.now() }
+      resetTokenExpire: { $gt: Date.now() },
     });
-    if (!user) return res.status(400).json({ msg: "Invalid or expired token" });
 
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(password, salt);
+    if (!user) return res.status(400).json({ message: "Invalid or expired token" });
+
+    user.password = password;
     user.resetToken = undefined;
-    user.resetTokenExpiry = undefined;
+    user.resetTokenExpire = undefined;
     await user.save();
 
-    res.json({ msg: "Password updated successfully" });
+    res.json({ message: "Password reset successful" });
   } catch (err) {
-    res.status(500).json({ msg: err.message });
+    res.status(500).json({ message: "Server error", error: err.message });
   }
 };
